@@ -23,25 +23,52 @@ const settings = () => store.get("settings", { name: "", firm: "", email: "", fe
 /* ---------- state ---------- */
 const S = {
   view: "home", mode: "self", qi: 0, answers: {}, intake: {}, tab: "diagnosis", channel: "jd",
-  searchId: null, invite: null, jdOverride: null, shared: false
+  searchId: null, invite: null, jdOverride: null, shared: false, other: {}
 };
 const copyKey = () => (S.mode === "recruiter" ? "client" : "self");
 const you = (a, b) => (S.mode === "recruiter" ? b : a);
 
 /* ---------- engine ---------- */
-function compute(answers) {
+/* Typed ("something else") answers are read for keywords so they count toward the result. */
+const KEYWORDS = {
+  exec: /calendar|inbox|e-?mail|schedul|travel|logistic|admin|assistant|meeting prep|gatekeep/i,
+  operator: /process|operat|cadence|okr|kpi|metric|dashboard|accountab|follow[- ]?(up|through)|meeting|execution|project manag|coo/i,
+  strategist: /strateg|board|investor|fundrais|m&a|acqui|pricing|market|research|analys|memo|narrative|deck/i,
+  builder: /hir|recruit|build|launch|startup|chaos|scrappy|zero to one|0 to 1|set ?up|fire/i,
+  portfolio: /portfolio|companies|ventures|holdco|holding|fund|across (the )?(businesses|companies)/i,
+  private: /family|home|house|estate|propert|kids|children|staff|household|personal|wife|husband|spouse|nanny|yacht|plane|aviation/i,
+  consigliere: /relationship|network|deal|partner|intro|dinner|event|donor|client|sales|bd\b|business development|follow up with/i
+};
+const MAXKEYS = ["rights", "team", "level", "ai", "personal", "autonomy"];
+function compute(answers, other = S.other) {
   const s = Object.fromEntries(ARCH_ORDER.map(k => [k, 0]));
   const at = { setting: "startup", stage: "growth", rights: 3, team: 0, rhythm: 2, personal: 0, autonomy: 2, level: 3, ai: 0, shape: "ft", metro: "other", presence: "hybrid", budget: null };
   let answered = 0;
+  const lists = { metro: [], presence: [], setting: [], stage: [], shape: [] };
   for (const q of QUESTIONS) {
-    const v = answers[q.id]; if (v == null || (Array.isArray(v) && !v.length)) continue;
+    const picks = [].concat(answers[q.id] || []).map(k => q.options.find(x => x.k === k)).filter(Boolean);
+    const typed = ((other || {})[q.id] || "").trim();
+    if (!picks.length && !typed) continue;
     answered++;
-    for (const k of [].concat(v)) {
-      const o = q.options.find(x => x.k === k); if (!o) continue;
-      for (const [a, n] of Object.entries(o.s || {})) s[a] += n;
-      Object.assign(at, o.set || {});
+    // Capped questions ("pick up to 3") score every pick fully; open multi-select splits the points so picking everything doesn't inflate a seat.
+    const w = q.multi ? 1 : 1 / Math.max(1, picks.length + (typed ? 1 : 0));
+    const merged = {}, budgets = [];
+    for (const o of picks) {
+      for (const [a, n] of Object.entries(o.s || {})) s[a] += n * w;
+      for (const [key, val] of Object.entries(o.set || {})) {
+        if (lists[key]) lists[key].push(val);
+        if (key === "budget") budgets.push(val);
+        else if (MAXKEYS.includes(key)) merged[key] = Math.max(merged[key] ?? -Infinity, val);
+        else if (key === "rhythm") merged[key] = Math.min(merged[key] ?? Infinity, val);
+        else if (!(key in merged)) merged[key] = val; // first pick is the primary for categories
+      }
     }
+    if (budgets.length) merged.budget = budgets.reduce((x, y) => x + y, 0) / budgets.length;
+    if (typed) for (const [a, re] of Object.entries(KEYWORDS)) if (re.test(typed)) s[a] += (q.multi ? 2 : 3) * (q.multi ? 1 : w);
+    Object.assign(at, merged);
   }
+  for (const k of ARCH_ORDER) s[k] = Math.round(s[k] * 10) / 10;
+  at.lists = lists;
   const ranked = [...ARCH_ORDER].sort((a, b) => s[b] - s[a]);
   const [top, second] = ranked;
   const max = s[top] || 1;
@@ -78,7 +105,7 @@ function compute(answers) {
   const fee = [p50 * M.recruiterFee[0], p50 * M.recruiterFee[1]];
   const gap = at.budget ? at.budget - p50 : null;
 
-  const handoffN = [].concat(answers.handoff || []).length;
+  const handoffN = [].concat(answers.handoff || []).length + (((other || {}).handoff || "").trim() ? 1 : 0);
   const readiness = {
     rights: Math.round((at.rights - 1) / 4 * 30),
     handoff: Math.round(Math.min(3, handoffN) / 3 * 25),
@@ -107,13 +134,14 @@ function flagsFor(r) {
   if (at.level <= 2 && at.rights === 5) F.push({ t: "warn", h: "A rising star speaking externally for you is a reputation risk.", p: "You picked a 3–6 year profile but gave them external authority. Either raise the level, or keep external authority with you for the first six months." });
   if (r.clarity < 0.12) F.push({ t: "info", h: `The answers split between ${A[r.top].short} and ${A[r.second].short}.`, p: "That's the most common reason CoS hires fail: two jobs, one person. Choose which one matters for the next 12 months and write the job around it. The other half is a later hire." });
   if (r.handoffN < 2) F.push({ t: "warn", h: Y("You'd only hand off one thing.", "The principal would only hand off one thing."), p: "Founders who can't name three things to let go of usually aren't ready to delegate, and the hire stalls by month four. Pressure-test this before spending on the search." });
-  if (at.personal === 2 && at.presence === "remote") F.push({ t: "warn", h: "Fully personal, fully remote.", p: "Running homes, staff and family logistics needs someone on the ground. Plan for in-person time, or budget for local staff they direct." });
+  if (at.personal === 2 && at.lists.presence.length && at.lists.presence.every(x => x === "remote")) F.push({ t: "warn", h: "Fully personal, fully remote.", p: "Running homes, staff and family logistics needs someone on the ground. Plan for in-person time, or budget for local staff they direct." });
   if (at.ai === 2) F.push({ t: "info", h: "You're hiring for AI-builder skills (about a 7% premium).", p: "Few CoS candidates can actually build agents. Screen with a live exercise: have them automate one real workflow from your office during the interview loop." });
   if (r.top === "consigliere" || r.second === "consigliere") F.push({ t: "info", h: "Pay for upside, not just hours.", p: "Relationship-and-deals seats work best with base or retainer plus a share of what they originate (a set % of deals, or profit interest). It attracts the right person and repels the wrong one." });
   return F;
 }
 
 /* ---------- content builders ---------- */
+function ownWords() { return QUESTIONS.filter(q => ((S.other || {})[q.id] || "").trim()).map(q => [q.q.self.replace(/\?$/, "?").replace(/^(First|Be honest|Gut check): /, ""), S.other[q.id].trim()]); }
 function titleFor(r) { return (S.intake.title || "").trim() || ARCHETYPES[r.top].titles[0]; }
 const PRESENCE = { remote: "Remote (US)", hybrid: "Hybrid, with regular in-person time", onsite: "In person", travel: "In person, with frequent travel alongside the principal" };
 
@@ -121,9 +149,15 @@ function buildJD(r) {
   const A = ARCHETYPES[r.top], A2 = ARCHETYPES[r.second], I = S.intake, c = r.comp, at = r.at;
   const who = I.principal || (at.setting === "family" ? "the Principal" : at.setting === "portfolio" ? "the Principal" : "the CEO");
   const org = I.company || "";
-  const loc = `${c.metro.name === "remote (US)" ? "Remote (US)" : c.metro.name.replace(/^the /, "")}. ${PRESENCE[at.presence]}`;
+  const O = S.other || {};
+  const metros = [...new Set(at.lists.metro)].map(k => MARKET.metro[k].name.replace(/^the /, "")).map(n => n === "remote (US)" ? "Remote (US)" : n);
+  if ((O.where || "").trim()) metros.push(O.where.trim());
+  const pres = [...new Set(at.lists.presence)].map(k => PRESENCE[k]);
+  if ((O.presence || "").trim()) pres.push(O.presence.trim());
+  const loc = `${metros.length ? metros.join(" or ") : c.metro.name.replace(/^the /, "")}. ${pres.length ? pres.join("; ") : PRESENCE[at.presence]}`;
   const resp = [...A.resp];
   resp.push(A2.resp[0].replace(/^Own /, "Also own ").replace(/^Run /, "Also run ").replace(/^Lead /, "Also lead "));
+  if ((O.handoff || "").trim()) resp.push(O.handoff.trim().replace(/^./, ch => ch.toUpperCase()));
   if (at.ai >= 1) resp.push(at.ai === 2 ? "Build the AI agents, automations and systems that let the office run at twice the speed" : "Use AI every day to turn hours of work into minutes, and teach the office to do the same");
   if (at.team >= 1) resp.push(at.team === 1 ? "Lead and develop an EA or coordinator" : at.team === 2 ? "Lead a small team (3–8 people) and set its standard" : "Lead the full office or function: hiring, standards and performance");
   const shape = at.shape === "frac" ? `Fractional, about ${c.frac.hrs} hours a week` : "Full-time";
@@ -234,6 +268,7 @@ MARKET
 • Fractional alternative: ${full$(c.frac.lo)}–${full$(c.frac.hi)}/mo
 ${r.flags.length ? "\nWHAT TO WATCH\n" + r.flags.map(f => "• " + f.h).join("\n") : ""}
 
+${ownWords().length ? "\nIN YOUR OWN WORDS\n" + ownWords().map(([q, t]) => "• " + q + " " + t).join("\n") + "\n" : ""}
 HIRING READINESS: ${r.readiness.total}/100. ${r.readiness.label}
 
 Next step: confirm the seat and comp band, then we open the search this week.${sig}`
@@ -316,19 +351,21 @@ function quizView() {
   const v = S.answers[q.id], sel = [].concat(v || []);
   const letters = "ABCDEFGHIJKL";
   const opts = q.options.map((o, i) => `<button class="opt ${sel.includes(o.k) ? "sel" : ""}" style="animation-delay:${i * 40}ms" data-action="pick" data-k="${o.k}"><span class="key">${letters[i]}</span><span>${esc(o.label)}</span></button>`).join("");
-  const canNext = q.multi ? sel.length > 0 : !!v;
+  const typed = (S.other || {})[q.id] || "";
+  const canNext = sel.length > 0 || typed.trim().length > 0;
   return `<div class="quiz">
     <section>
       <div class="progress"><i style="width:${(S.qi / n) * 100}%"></i></div>
       <div class="q-meta"><span class="eyebrow">${q.chapter}</span><span class="q-count">${String(S.qi + 1).padStart(2, "0")} / ${n}</span></div>
       <h2 class="display q-title">${esc(q.q[copyKey()])}</h2>
-      <p class="q-hint">${q.multi ? `Choose up to ${q.multi}. ` : ""}${esc(q.hint || "")}</p>
+      <p class="q-hint">${q.multi ? `Pick up to ${q.multi}. ` : "Pick all that apply. "}${esc(q.hint || "")}</p>
       <div class="opts ${q.grid ? "grid" : ""}">${opts}</div>
+      <label class="other ${typed.trim() ? "filled" : ""}"><span class="key">✎</span><input id="other-input" type="text" value="${esc(typed)}" placeholder="${q.id === "where" ? "Another city? Type it here" : "Something else? Type it in your own words"}" autocomplete="off" maxlength="240"></label>
       <div class="q-nav">
         <button class="btn btn-ghost btn-sm" data-action="back" ${S.qi === 0 ? "disabled style='opacity:.35'" : ""}>← Back</button>
         <span class="spacer"></span>
-        <span class="kbd">${q.multi ? "Press Enter to continue" : "Press A–" + letters[q.options.length - 1]}</span>
-        ${q.multi ? `<button class="btn btn-primary btn-sm" data-action="next" ${canNext ? "" : "disabled style='opacity:.4'"}>Continue →</button>` : ""}
+        <span class="kbd">A–${letters[q.options.length - 1]} to pick · Enter to continue</span>
+        <button class="btn btn-primary btn-sm" id="next-btn" data-action="next" ${canNext ? "" : "disabled style='opacity:.4'"}>Continue →</button>
       </div>
     </section>
     ${signalPanel()}
@@ -425,6 +462,7 @@ function panel(r) {
           <dl class="kv"><dt>Decision rights</dt><dd>${R.rights}/30</dd><dt>Willingness to hand off</dt><dd>${R.handoff}/25</dd><dt>Autonomy granted</dt><dd>${R.autonomy}/20</dd><dt>Clarity of the seat</dt><dd>${R.clarity}/25</dd></dl></div>
       </div>
     </div>
+    ${ownWords().length ? `<h4 style="margin:34px 0 14px">In ${you("your", "their")} own words</h4><div class="card"><dl class="kv words">${ownWords().map(([q, t]) => `<dt>${esc(q)}</dt><dd>${esc(t)}</dd>`).join("")}</dl><p class="muted" style="font-size:13px;margin-top:12px">Typed answers count toward the result: we read them for signals like family, deals, board or hiring. They also flow into the client memo and AI Studio.</p></div>` : ""}
     <h4 style="margin:34px 0 14px">Reality check · ${r.flags.length} ${r.flags.length === 1 ? "flag" : "flags"}</h4>
     ${r.flags.length ? r.flags.map(f => `<div class="flag ${f.t}"><span class="ic">${f.t === "warn" ? "!" : "i"}</span><div><b>${esc(f.h)}</b><p>${esc(f.p)}</p></div></div>`).join("") : `<div class="flag info"><span class="ic">✓</span><div><b>Clean read.</b><p>The seat, the authority and the budget line up. That's rare. Move fast.</p></div></div>`}
     <h4 style="margin:34px 0 14px">How the seven seats scored</h4>
@@ -586,7 +624,8 @@ function context(r) {
 - Level: L${r.level} ${MARKET.levelName[r.level]}; decision rights ${r.at.rights}/5; team ${r.at.team}; AI requirement ${r.at.ai}/2; personal-life integration ${r.at.personal}/2
 - Model comp: base P25 ${c.p25}, P50 ${c.p50}, P75 ${c.p75}; bonus ${c.bonus[0]}-${c.bonus[1]}%; fractional ${c.frac.lo}-${c.frac.hi}/mo; stated budget ${r.at.budget || "n/a"}
 - Readiness ${r.readiness.total}/100; flags: ${r.flags.map(f => f.h).join(" | ") || "none"}
-- Answers: ${JSON.stringify(S.answers)}`;
+- Answers: ${JSON.stringify(S.answers)}
+- In their own words: ${ownWords().map(([q, t]) => q + " " + t).join(" | ") || "none"}`;
 }
 async function claude(prompt, { system, search = false, max = 1800 } = {}) {
   const st = settings(); if (!st.key) throw new Error("NOKEY");
@@ -622,11 +661,11 @@ function deskView() {
   const all = searches(), st = settings();
   const inflight = all.reduce((n, s) => n + s.candidates.filter(c => c.stage < 5).length, 0);
   const placed = all.filter(s => s.candidates.some(c => c.stage === 5)).length;
-  const proj = all.reduce((n, s) => { const r = compute(s.answers); return n + r.comp.p50 * (s.fee ?? st.fee) / 100; }, 0);
+  const proj = all.reduce((n, s) => { const r = compute(s.answers, s.other); return n + r.comp.p50 * (s.fee ?? st.fee) / 100; }, 0);
   return `<div class="desk-head"><div><p class="eyebrow">Recruiter Desk${st.firm ? " · " + esc(st.firm) : ""}</p><h1 class="display" style="margin-top:14px">Every seat, <em>in flight.</em></h1></div>
     <div class="hero-ctas"><button class="btn btn-primary" data-action="new-search">New search <span class="arrow">→</span></button><button class="btn btn-ghost" data-action="invite">Send intake link</button></div></div>
   <div class="kpis"><div class="kpi"><b>${all.length}</b><span>Active searches</span></div><div class="kpi"><b>${inflight}</b><span>Candidates in flight</span></div><div class="kpi"><b>${placed}</b><span>Placed</span></div><div class="kpi"><b>${k$(proj)}</b><span>Projected fees at ${st.fee}%</span></div></div>
-  ${all.length ? `<div class="searches">${all.map(s => { const r = compute(s.answers); const cs = s.candidates; const best = cs.length ? Math.max(...cs.map(fitOf)) : null; return `<button class="search-card" data-action="open-search" data-id="${s.id}"><span class="eyebrow">${ARCHETYPES[r.top].glyph} ${ARCHETYPES[r.top].short}</span><h3>${esc(s.client)}</h3><div class="meta"><span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)}</span><span class="chip">${cs.length} candidates</span>${best != null ? `<span class="chip">Top fit ${best}%</span>` : ""}</div><span class="muted" style="font-size:13px">Opened ${new Date(s.created).toLocaleDateString()} · fee ≈ ${k$(r.comp.p50 * (s.fee ?? st.fee) / 100)}</span></button>`; }).join("")}</div>`
+  ${all.length ? `<div class="searches">${all.map(s => { const r = compute(s.answers, s.other); const cs = s.candidates; const best = cs.length ? Math.max(...cs.map(fitOf)) : null; return `<button class="search-card" data-action="open-search" data-id="${s.id}"><span class="eyebrow">${ARCHETYPES[r.top].glyph} ${ARCHETYPES[r.top].short}</span><h3>${esc(s.client)}</h3><div class="meta"><span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)}</span><span class="chip">${cs.length} candidates</span>${best != null ? `<span class="chip">Top fit ${best}%</span>` : ""}</div><span class="muted" style="font-size:13px">Opened ${new Date(s.created).toLocaleDateString()} · fee ≈ ${k$(r.comp.p50 * (s.fee ?? st.fee) / 100)}</span></button>`; }).join("")}</div>`
     : `<div class="empty"><h3 class="display">No searches yet.</h3><p>Run a blueprint with a client, or send them an intake link and let them do it themselves.</p></div>`}
   <div class="channel-row" style="margin-top:24px"><button class="btn btn-ghost btn-sm" data-action="export">Export desk (.json)</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">Import<input type="file" accept=".json" id="import" hidden></label></div>
   ${footer()}`;
@@ -634,7 +673,7 @@ function deskView() {
 const fitOf = (c) => { const v = Object.values(c.scores || {}).filter(Boolean); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length / 5 * 100) : 0; };
 function searchView() {
   const s = searches().find(x => x.id === S.searchId); if (!s) return deskView();
-  const r = compute(s.answers), st = settings(), fee = s.fee ?? st.fee;
+  const r = compute(s.answers, s.other), st = settings(), fee = s.fee ?? st.fee;
   const cols = RECRUIT_STAGES.map((name, i) => { const cs = s.candidates.filter(c => c.stage === i); return `<div class="col"><h5>${name}<span>${cs.length}</span></h5>${cs.map(c => `<div class="cand" data-action="edit-cand" data-cid="${c.id}"><b>${esc(c.name)}</b><span class="muted" style="font-size:12.5px">${esc(c.role || "")}</span><div class="fit">Fit ${fitOf(c)}%</div><div class="mv"><button data-action="move" data-cid="${c.id}" data-d="-1" ${i === 0 ? "hidden" : ""}>←</button><button data-action="move" data-cid="${c.id}" data-d="1" ${i === 5 ? "hidden" : ""}>→</button></div></div>`).join("")}</div>`; }).join("");
   return `<div class="desk-head"><div><p class="eyebrow"><a href="#" data-go="desk" style="color:inherit">Recruiter Desk</a> / Search</p><h1 class="display" style="margin-top:14px">${esc(s.client)}</h1>
       <div class="match"><span class="chip">${ARCHETYPES[r.top].name}</span><span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)}</span><span class="chip">Readiness ${r.readiness.total}</span><span class="chip">Fee ${fee}% ≈ ${k$(r.comp.p50 * fee / 100)}</span></div></div>
@@ -644,7 +683,7 @@ function searchView() {
   ${footer()}`;
 }
 function candModal(cid) {
-  const s = searches().find(x => x.id === S.searchId), r = compute(s.answers), A = ARCHETYPES[r.top];
+  const s = searches().find(x => x.id === S.searchId), r = compute(s.answers, s.other), A = ARCHETYPES[r.top];
   const c = s.candidates.find(x => x.id === cid) || { id: uid(), name: "", role: "", url: "", notes: "", ask: "", stage: 0, scores: {} };
   modal(`<button class="x" data-action="close">✕</button><h3>${c.name ? esc(c.name) : "New candidate"}</h3><p class="muted" style="margin-bottom:18px">Scored against ${A.name}</p>
     <div class="form" id="cand-form" data-cid="${c.id}">
@@ -677,33 +716,35 @@ function formData(el) { const o = {}; el.querySelectorAll("input[name],textarea[
 /* ---------- persistence & share ---------- */
 function persist() {
   if (S.mode === "searchview" && S.searchId) { const all = searches(), s = all.find(x => x.id === S.searchId); if (s) { s.jd = S.jdOverride; saveSearches(all); } return; }
-  store.set("last", { answers: S.answers, intake: S.intake, mode: S.mode, jd: S.jdOverride, invite: S.invite });
+  store.set("last", { answers: S.answers, other: S.other, intake: S.intake, mode: S.mode, jd: S.jdOverride, invite: S.invite });
 }
-function shareURL() { return location.origin + location.pathname + "#r=" + b64e({ a: S.answers, i: S.intake, m: S.mode === "searchview" ? "recruiter" : S.mode, j: S.jdOverride || undefined }); }
+function shareURL() { return location.origin + location.pathname + "#r=" + b64e({ a: S.answers, o: S.other, i: S.intake, m: S.mode === "searchview" ? "recruiter" : S.mode, j: S.jdOverride || undefined }); }
 
 /* ---------- flow actions ---------- */
-function start(mode, keep) { S.mode = mode; S.qi = 0; if (!keep) { S.answers = {}; S.intake = {}; S.jdOverride = null; } S.tab = "diagnosis"; S.shared = false; setView("quiz"); }
+function start(mode, keep) { S.mode = mode; S.qi = 0; if (!keep) { S.answers = {}; S.other = {}; S.intake = {}; S.jdOverride = null; } S.tab = "diagnosis"; S.shared = false; setView("quiz"); }
 function pick(k) {
   const q = QUESTIONS[S.qi];
-  if (q.multi) {
-    const cur = [].concat(S.answers[q.id] || []);
-    const i = cur.indexOf(k);
-    if (i >= 0) cur.splice(i, 1); else { if (cur.length >= q.multi) cur.shift(); cur.push(k); }
-    S.answers[q.id] = cur; persist(); render(); return;
-  }
-  S.answers[q.id] = k; persist();
-  document.querySelectorAll(".opt").forEach(b => b.classList.toggle("sel", b.dataset.k === k));
-  setTimeout(next, 260);
+  const cur = [].concat(S.answers[q.id] || []);
+  const i = cur.indexOf(k);
+  if (i >= 0) cur.splice(i, 1); else { if (q.multi && cur.length >= q.multi) cur.shift(); cur.push(k); }
+  S.answers[q.id] = cur; persist();
+  document.querySelectorAll(".opt").forEach(b => b.classList.toggle("sel", cur.includes(b.dataset.k)));
+  refreshQuiz();
 }
-function next() { if (S.qi < QUESTIONS.length - 1) { S.qi++; render(); } else setView("intake"); }
+function answeredNow() { const q = QUESTIONS[S.qi]; return [].concat(S.answers[q.id] || []).length > 0 || ((S.other || {})[q.id] || "").trim().length > 0; }
+function refreshQuiz() {
+  const nb = $("#next-btn"); if (nb) { const ok = answeredNow(); nb.disabled = !ok; nb.style.opacity = ok ? "" : ".4"; }
+  const sp = $(".signal"); if (sp) sp.outerHTML = signalPanel();
+}
+function next() { if (S.view === "quiz" && !answeredNow()) return; if (S.qi < QUESTIONS.length - 1) { S.qi++; render(); } else setView("intake"); }
 function back() { if (S.view === "intake") { S.qi = QUESTIONS.length - 1; setView("quiz"); return; } if (S.qi > 0) { S.qi--; render(); } }
 function finish(skip) {
   if (!skip) S.intake = { ...S.intake, ...formData($("#intake")) }; else S.intake.title = S.intake.title || "";
   S.tab = "diagnosis"; persist();
   if (S.mode === "recruiter") {
     const all = searches();
-    if (S.searchId) { const s = all.find(x => x.id === S.searchId); if (s) { s.answers = S.answers; s.intake = S.intake; } }
-    else { const id = uid(); all.unshift({ id, client: S.intake.principal || S.intake.company || S._pendingClient || "New client", created: Date.now(), answers: S.answers, intake: S.intake, candidates: [], fee: settings().fee }); S.searchId = id; }
+    if (S.searchId) { const s = all.find(x => x.id === S.searchId); if (s) { s.answers = S.answers; s.other = S.other; s.intake = S.intake; } }
+    else { const id = uid(); all.unshift({ id, client: S.intake.principal || S.intake.company || S._pendingClient || "New client", created: Date.now(), answers: S.answers, other: S.other, intake: S.intake, candidates: [], fee: settings().fee }); S.searchId = id; }
     saveSearches(all); toast("Saved to your Recruiter Desk");
   }
   setView("result");
@@ -737,7 +778,7 @@ document.addEventListener("click", async (e) => {
     case "retake": start(S.mode === "searchview" ? "recruiter" : S.mode, false); break;
     case "save-search": {
       const all = searches(); const id = uid();
-      all.unshift({ id, client: S.intake.principal || S.intake.company || "New client", created: Date.now(), answers: S.answers, intake: S.intake, candidates: [], fee: settings().fee });
+      all.unshift({ id, client: S.intake.principal || S.intake.company || "New client", created: Date.now(), answers: S.answers, other: S.other, intake: S.intake, candidates: [], fee: settings().fee });
       saveSearches(all); S.searchId = id; toast("Added to Recruiter Desk"); render(); break;
     }
     case "send-invite-back": {
@@ -761,7 +802,7 @@ document.addEventListener("click", async (e) => {
       $("#inv-out").innerHTML = `<div class="copybox" style="margin-top:14px"><textarea id="inv-note" style="min-height:150px">${esc(note)}</textarea><div class="actions"><button class="btn btn-primary btn-sm" data-action="copy-el" data-el="inv-note">Copy message</button><a class="btn btn-ghost btn-sm" href="sms:?&body=${encodeURIComponent(note)}">Text it</a><a class="btn btn-ghost btn-sm" href="mailto:?subject=${encodeURIComponent("Your Chief of Staff blueprint")}&body=${encodeURIComponent(note)}">Email it</a></div></div>`; break;
     }
     case "open-search": S.searchId = b.dataset.id; setView("search"); break;
-    case "open-blueprint": { const s = searches().find(x => x.id === b.dataset.id); S.answers = s.answers; S.intake = s.intake || {}; S.mode = "searchview"; S.jdOverride = s.jd || null; S.tab = "diagnosis"; setView("result"); break; }
+    case "open-blueprint": { const s = searches().find(x => x.id === b.dataset.id); S.answers = s.answers; S.other = s.other || {}; S.intake = s.intake || {}; S.mode = "searchview"; S.jdOverride = s.jd || null; S.tab = "diagnosis"; setView("result"); break; }
     case "search-settings": {
       const s = searches().find(x => x.id === b.dataset.id);
       modal(`<button class="x" data-action="close">✕</button><h3>Search settings</h3><div class="form" style="margin-top:16px"><div class="field"><label>Client name</label><input id="ss-name" value="${esc(s.client)}"></div><div class="field"><label>Fee %</label><input id="ss-fee" type="number" value="${s.fee ?? settings().fee}"></div>
@@ -769,7 +810,7 @@ document.addEventListener("click", async (e) => {
     }
     case "ss-save": { const all = searches(), s = all.find(x => x.id === S.searchId); s.client = $("#ss-name").value; s.fee = +$("#ss-fee").value; saveSearches(all); closeModal(); render(); break; }
     case "ss-del": { if (!confirmDel(b)) break; saveSearches(searches().filter(x => x.id !== S.searchId)); closeModal(); S.searchId = null; setView("desk"); break; }
-    case "ss-rerun": { const s = searches().find(x => x.id === S.searchId); closeModal(); S.answers = { ...s.answers }; S.intake = { ...(s.intake || {}) }; S.mode = "recruiter"; S.qi = 0; S.tab = "diagnosis"; setView("quiz"); break; }
+    case "ss-rerun": { const s = searches().find(x => x.id === S.searchId); closeModal(); S.answers = { ...s.answers }; S.other = { ...(s.other || {}) }; S.intake = { ...(s.intake || {}) }; S.mode = "recruiter"; S.qi = 0; S.tab = "diagnosis"; setView("quiz"); break; }
     case "add-cand": candModal(null); break;
     case "edit-cand": if (!e.target.closest("[data-action='move']")) candModal(b.dataset.cid); break;
     case "move": { e.stopPropagation(); const all = searches(), s = all.find(x => x.id === S.searchId), c = s.candidates.find(x => x.id === b.dataset.cid); c.stage = Math.max(0, Math.min(5, c.stage + +b.dataset.d)); saveSearches(all); render(); if (c.stage === 5) toast(`🎉 ${c.name} placed`); break; }
@@ -790,16 +831,24 @@ document.addEventListener("click", async (e) => {
   }
 });
 function confirmDel(b) { if (b.dataset.armed) return true; b.dataset.armed = "1"; b.textContent = "Tap again to confirm"; return false; }
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "other-input") return;
+  const q = QUESTIONS[S.qi]; S.other = S.other || {}; S.other[q.id] = e.target.value;
+  e.target.closest(".other").classList.toggle("filled", !!e.target.value.trim());
+  persist(); clearTimeout(S._ot); S._ot = setTimeout(refreshQuiz, 250);
+  const nb = $("#next-btn"); if (nb) { const ok = answeredNow(); nb.disabled = !ok; nb.style.opacity = ok ? "" : ".4"; }
+});
 document.addEventListener("change", (e) => {
   if (e.target.id === "import") { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t); const cur = searches(); const ids = new Set(cur.map(x => x.id)); saveSearches([...cur, ...(d.searches || []).filter(x => !ids.has(x.id))]); toast("Imported"); render(); } catch { toast("That file didn't parse"); } }); }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#modal").hidden) { closeModal(); return; }
+  if (S.view === "quiz" && e.target.id === "other-input" && e.key === "Enter") { e.preventDefault(); next(); return; }
   if (S.view !== "quiz" || !$("#modal").hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
   const q = QUESTIONS[S.qi];
   const i = "abcdefghijkl".indexOf(e.key.toLowerCase());
   if (i >= 0 && i < q.options.length && !e.metaKey && !e.ctrlKey) { e.preventDefault(); pick(q.options[i].k); }
-  else if (e.key === "Enter" && S.answers[q.id] && [].concat(S.answers[q.id]).length) { e.preventDefault(); next(); }
+  else if (e.key === "Enter" && answeredNow()) { e.preventDefault(); next(); }
   else if (e.key === "ArrowLeft" || e.key === "Backspace") { e.preventDefault(); back(); }
 });
 
@@ -809,10 +858,10 @@ document.addEventListener("keydown", (e) => {
   if (p.get("invite")) S.invite = { by: p.get("by") || "", reply: p.get("reply") || "", for: p.get("for") || "" };
   const h = location.hash.match(/#r=([\w-]+)/);
   if (h) {
-    try { const d = b64d(h[1]); S.answers = d.a || {}; S.intake = d.i || {}; S.mode = d.m || "self"; S.jdOverride = d.j || null; S.shared = true; S.tab = "diagnosis"; setView("result"); return; } catch {}
+    try { const d = b64d(h[1]); S.answers = d.a || {}; S.other = d.o || {}; S.intake = d.i || {}; S.mode = d.m || "self"; S.jdOverride = d.j || null; S.shared = true; S.tab = "diagnosis"; setView("result"); return; } catch {}
   }
   const last = store.get("last");
-  if (last && !S.invite) { S.answers = last.answers || {}; S.intake = last.intake || {}; S.mode = last.mode || "self"; S.jdOverride = last.jd || null; }
+  if (last && !S.invite) { S.answers = last.answers || {}; S.other = last.other || {}; S.intake = last.intake || {}; S.mode = last.mode || "self"; S.jdOverride = last.jd || null; }
   setView("home");
   if (last && !S.invite && Object.keys(S.answers).length >= QUESTIONS.length - 1) {
     const cta = document.querySelector(".hero-ctas"); if (cta) cta.insertAdjacentHTML("beforeend", `<button class="btn btn-ghost" data-action="resume">Open my last blueprint</button>`);

@@ -243,7 +243,7 @@ const QUESTIONS = [
     ] },
   { id: "pain", chapter: "II · The Load",
     q: { self: "It's 9 p.m. on a Sunday. Which sentence is most true?", client: "It's 9 p.m. on a Sunday. Which sentence would they say is most true?" },
-    hint: "Go with your gut. The first answer is usually the honest one.",
+    hint: "Go with your gut.",
     options: [
       { k: "inbox", label: "My inbox and calendar run my life.", s: { exec: 4 } },
       { k: "cracks", label: "Things fall through the cracks between my leaders.", s: { operator: 4 } },
@@ -267,7 +267,7 @@ const QUESTIONS = [
     ] },
   { id: "handoff", chapter: "II · The Load", multi: 3,
     q: { self: "If you trusted them completely, what would you hand over tomorrow?", client: "If they trusted this person completely, what would they hand over tomorrow?" },
-    hint: "Pick up to three. Fewer than two is a signal.",
+    hint: "Fewer than two is a signal.",
     options: [
       { k: "cal", label: "My calendar and inbox", s: { exec: 2 } },
       { k: "lt", label: "Running the leadership meeting and follow-ups", s: { operator: 2 } },
@@ -372,7 +372,7 @@ const QUESTIONS = [
     ] },
   { id: "budget", chapter: "IV · The Terms",
     q: { self: "Gut check: what were you expecting to pay in base salary?", client: "Gut check: what is the principal expecting to pay in base salary?" },
-    hint: "No wrong answer. We'll show you where the market really is.",
+    hint: "No wrong answer. Pick two if you're torn and we'll average them.",
     options: [
       { k: "b1", label: "Under $100K", set: { budget: 85000 } },
       { k: "b2", label: "$100K–$150K", set: { budget: 125000 } },
