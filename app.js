@@ -737,7 +737,7 @@ function formData(el) { const o = {}; el.querySelectorAll("input[name],textarea[
 /* ---------- persistence & share ---------- */
 function persist() {
   if (S.mode === "searchview" && S.searchId) { const all = searches(), s = all.find(x => x.id === S.searchId); if (s) { s.jd = S.jdOverride; saveSearches(all); } return; }
-  store.set("last", { answers: S.answers, other: S.other, intake: S.intake, mode: S.mode, jd: S.jdOverride, invite: S.invite });
+  /* Blueprints are not saved on the device, so every visit starts fresh. Share links (#r=...) carry a finished blueprint. */
 }
 function shareURL() { return location.origin + location.pathname + "#r=" + b64e({ a: S.answers, o: S.other, i: S.intake, m: S.mode === "searchview" ? "recruiter" : S.mode, j: S.jdOverride || undefined }); }
 
@@ -893,14 +893,9 @@ document.addEventListener("keydown", (e) => {
   if (h) {
     try { const d = b64d(h[1]); S.answers = d.a || {}; S.other = d.o || {}; S.intake = d.i || {}; S.mode = d.m || "self"; S.jdOverride = d.j || null; S.shared = true; S.tab = "diagnosis"; setView("result"); return; } catch {}
   }
-  const last = store.get("last");
-  if (last && !S.invite) { S.answers = last.answers || {}; S.other = last.other || {}; S.intake = last.intake || {}; S.mode = last.mode || "self"; S.jdOverride = last.jd || null; }
+  try { localStorage.removeItem("ss.last"); } catch {}
   setView("home");
   if (location.hash === "#desk") setView("desk");
   window.addEventListener("hashchange", () => { if (location.hash === "#desk") setView("desk"); });
-  if (last && !S.invite && Object.keys(S.answers).length >= QUESTIONS.length - 1) {
-    const cta = document.querySelector(".hero-ctas"); if (cta) cta.insertAdjacentHTML("beforeend", `<button class="btn btn-ghost" data-action="resume">Open my last blueprint</button>`);
-  }
 })();
-document.addEventListener("click", (e) => { if (e.target.closest("[data-action='resume']")) { S.tab = "diagnosis"; setView("result"); } });
 })();
