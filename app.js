@@ -20,6 +20,17 @@ async function copy(text) { try { await navigator.clipboard.writeText(text); } c
 function download(name, text, type = "text/markdown") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 const settings = () => store.get("settings", { name: "", firm: "", email: "", fee: 25, key: "", model: "claude-sonnet-5-5" });
 
+/* ---------- recruiter sign-in ----------
+   Only a slow one-way hash of the password is stored here (PBKDF2, 210k rounds).
+   Recruiter Desk data never leaves the signed-in person's own browser. */
+const AUTH = { salt: "second-seat/recruiter/v1", iter: 210000, hash: "bde188d664e9c0c15f85b7eac6a607764ba3f956e10e11ca96928405cd677db1" };
+const isRec = () => { const s = store.get("auth", null); return !!s && s.h === AUTH.hash && s.exp > Date.now(); };
+async function pwHash(pw) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(AUTH.salt), iterations: AUTH.iter, hash: "SHA-256" }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
 /* ---------- state ---------- */
 const S = {
   view: "home", mode: "self", qi: 0, answers: {}, intake: {}, tab: "diagnosis", channel: "jd",
@@ -294,7 +305,9 @@ function booleanString(r) {
 /* ---------- views ---------- */
 const app = () => $("#app");
 function setView(v, opts = {}) {
+  if ((v === "desk" || v === "search") && !isRec()) { openLogin(); return; }
   S.view = v; Object.assign(S, opts);
+  document.body.classList.toggle("is-rec", isRec());
   document.querySelectorAll(".top-nav .link[data-go]").forEach(b => b.classList.toggle("on", (b.dataset.go === "desk") === (v === "desk" || v === "search")));
   render(); window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
 }
@@ -317,7 +330,7 @@ function homeView() {
       <p class="lede">Answer 17 simple questions. You'll see what kind of Chief of Staff fits you, what they cost in today's market, and what could go wrong. At the end you get a job description and ready-to-send posts.</p>
       <div class="hero-ctas">
         <button class="btn btn-primary" data-action="start" data-mode="self">Build my blueprint <span class="arrow">→</span></button>
-        <button class="btn btn-ghost" data-action="new-search">I'm placing a CoS for a client</button>
+        <button class="btn btn-ghost rec-only" data-action="new-search">Start a client search</button>
       </div>
     </div>
     <aside class="hero-card">
@@ -336,16 +349,16 @@ function homeView() {
     <article><div class="n">ii.</div><h3>Price it honestly</h3><p>A comp band built from 2026 market data, adjusted for level, setting, city and AI fluency. Plus the fractional alternative, the fully loaded cost and your budget gap.</p></article>
     <article><div class="n">iii.</div><h3>Launch the search</h3><p>A finished job description, a LinkedIn post, an Indeed listing, network emails, texts, an interview kit and a 90-day plan. Sharpen any of it with AI.</p></article>
   </div>
-  <div class="section-head"><h2 class="display">For people who <em>place</em> chiefs of staff.</h2>
+  <div class="section-head rec-only"><h2 class="display">For people who <em>place</em> chiefs of staff.</h2>
     <button class="btn btn-ghost" data-go="desk">Open the Recruiter Desk <span class="arrow">→</span></button></div>
-  <div class="grid3">
+  <div class="grid3 rec-only">
     <div class="card"><h4>Intake in minutes</h4><p>Run the blueprint live with a principal, or send them an invite link. Their answers come back to you as a shareable blueprint.</p></div>
     <div class="card"><h4>Pipeline per search</h4><p>Six-stage board, candidate scorecards built from the archetype's traits, a fit score, and outreach copy for every candidate.</p></div>
     <div class="card"><h4>Know your number</h4><p>Projected placement fees across every search, sourcing boolean strings, and a client memo you can send that day.</p></div>
   </div>
   ${footer()}`;
 }
-const footer = () => `<footer class="foot"><span>Second Seat · Market data as of ${DATA_AS_OF}. Ranges are estimates, not offers.</span><span>Your answers stay in this browser.</span></footer>`;
+const footer = () => `<footer class="foot"><span>Second Seat · Market data as of ${DATA_AS_OF}. Ranges are estimates, not offers.</span><span>Your answers stay in this browser. ${isRec() ? `<button class="foot-link" data-action="logout">Sign out of Recruiter Desk</button>` : `<button class="foot-link" data-action="login">Recruiter sign-in</button>`}</span></footer>`;
 
 function quizView() {
   const q = QUESTIONS[S.qi], n = QUESTIONS.length;
@@ -420,7 +433,7 @@ function radarSVG(r) {
 function resultView() {
   const r = compute(S.answers), A = ARCHETYPES[r.top];
   S._r = r;
-  const tabs = [["diagnosis", "Diagnosis"], ["comp", "Compensation"], ["jd", "Job description"], ["distribute", "Launch kit"], ["interview", "Interview kit"], ["plan", "First 90 days"], ["sourcing", "Sourcing"], ["ai", "AI tools"]];
+  const tabs = [["diagnosis", "Diagnosis"], ["comp", "Compensation"], ["jd", "Job description"], ["distribute", "Launch kit"], ["interview", "Interview kit"], ["plan", "First 90 days"], ...(isRec() ? [["sourcing", "Sourcing"]] : []), ["ai", "AI tools"]];
   const inv = S.invite;
   return `
   ${inv && !S.shared ? `<div class="banner">✦ <span>Send this blueprint to <b>${esc(inv.by || "your advisor")}</b> and they'll start the search.</span><span style="flex:1"></span><button class="btn btn-primary btn-sm" data-action="send-invite-back">Send to ${esc((inv.by || "advisor").split(" ")[0])}</button></div>` : ""}
@@ -437,7 +450,7 @@ function resultView() {
       </div>
       <div class="hero-ctas" style="margin-top:24px">
         <button class="btn btn-primary btn-sm" data-action="share">Copy share link</button>
-        ${S.searchId ? `<button class="btn btn-ghost btn-sm" data-action="open-search" data-id="${S.searchId}">Back to search</button>` : `<button class="btn btn-ghost btn-sm" data-action="save-search">Save to Recruiter Desk</button>`}
+        ${S.searchId ? `<button class="btn btn-ghost btn-sm" data-action="open-search" data-id="${S.searchId}">Back to search</button>` : `<button class="btn btn-ghost btn-sm rec-only" data-action="save-search">Save to Recruiter Desk</button>`}
         <button class="btn btn-ghost btn-sm" data-action="print">Print / PDF</button>
         <button class="btn btn-ghost btn-sm" data-action="retake">Retake</button>
       </div>
@@ -699,13 +712,21 @@ function candModal(cid) {
 
 /* ---------- modal + settings ---------- */
 function modal(html) { const m = $("#modal"); m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false; setTimeout(() => m.querySelector("input,textarea,button")?.focus(), 50); }
+function openLogin() {
+  modal(`<button class="x" data-action="close" aria-label="Close">✕</button><h3>Recruiter sign-in</h3><p class="muted" style="margin-bottom:18px">This part of the site is private.</p>
+  <form class="form" id="login-form" autocomplete="on"><input type="text" name="username" value="recruiter" autocomplete="username" hidden>
+    <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+    <p id="login-err" role="alert" style="color:var(--warn);font-weight:700;min-height:1.5em"></p>
+    <div class="q-nav" style="margin-top:4px"><span class="spacer"></span><button class="btn btn-primary" type="submit">Sign in</button></div></form>`);
+  setTimeout(() => $("#pw")?.focus(), 80);
+}
 function closeModal() { $("#modal").hidden = true; $("#modal").innerHTML = ""; }
 function openSettings() {
   const st = settings();
   modal(`<button class="x" data-action="close">✕</button><h3>Settings</h3><p class="muted" style="margin-bottom:18px">Stored only in this browser.</p>
   <div class="form" id="settings-form">
-    <div class="row2"><div class="field"><label>Your name</label><input name="name" value="${esc(st.name)}" placeholder="Used to sign outreach"></div><div class="field"><label>Firm</label><input name="firm" value="${esc(st.firm)}"></div></div>
-    <div class="row2"><div class="field"><label>Your email</label><input name="email" value="${esc(st.email)}" placeholder="Where invited blueprints come back"></div><div class="field"><label>Default placement fee %</label><input name="fee" type="number" min="0" max="50" value="${st.fee}"></div></div>
+    <div class="row2"><div class="field"><label>Your name</label><input name="name" value="${esc(st.name)}" placeholder="Used to sign outreach"></div><div class="field rec-only"><label>Firm</label><input name="firm" value="${esc(st.firm)}"></div></div>
+    <div class="row2"><div class="field"><label>Your email</label><input name="email" value="${esc(st.email)}" placeholder="Where invited blueprints come back"></div><div class="field rec-only"><label>Default placement fee %</label><input name="fee" type="number" min="0" max="50" value="${st.fee}"></div></div>
     <div class="field"><label>Anthropic API key (for AI Studio)</label><input name="key" type="password" value="${esc(st.key)}" placeholder="sk-ant-…" autocomplete="off"></div>
     <div class="field"><label>Model</label><input name="model" value="${esc(st.model || "claude-sonnet-5-5")}"></div>
     <p class="muted" style="font-size:13px">Your key goes from this browser straight to Anthropic's API. It's never sent anywhere else. Use a key with a spend limit.</p>
@@ -777,6 +798,7 @@ document.addEventListener("click", async (e) => {
     case "print": window.print(); break;
     case "retake": start(S.mode === "searchview" ? "recruiter" : S.mode, false); break;
     case "save-search": {
+      if (!isRec()) { openLogin(); break; }
       const all = searches(); const id = uid();
       all.unshift({ id, client: S.intake.principal || S.intake.company || "New client", created: Date.now(), answers: S.answers, other: S.other, intake: S.intake, candidates: [], fee: settings().fee });
       saveSearches(all); S.searchId = id; toast("Added to Recruiter Desk"); render(); break;
@@ -786,9 +808,12 @@ document.addEventListener("click", async (e) => {
       const body = `Hi ${(inv.by || "").split(" ")[0] || "there"},\n\nHere's my Chief of Staff blueprint: ${ARCHETYPES[r.top].name}, ${k$(r.comp.p25)}–${k$(r.comp.p75)} base.\n\nFull blueprint: ${shareURL()}\n\n${S.intake.principal || ""}`;
       location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent("My Chief of Staff blueprint")}&body=${encodeURIComponent(body)}`; break;
     }
-    case "new-search": modal(`<button class="x" data-action="close">✕</button><h3>New search</h3><p class="muted" style="margin-bottom:18px">You'll run the blueprint on your client's behalf. It works best live, on a call with them.</p><div class="form"><div class="field"><label>Client / principal</label><input id="ns-client" placeholder="e.g. Randall M."></div><div class="q-nav"><span class="spacer"></span><button class="btn btn-primary btn-sm" data-action="ns-go">Start intake →</button></div></div>`); break;
+    case "login": openLogin(); break;
+    case "logout": store.set("auth", null); S.searchId = null; toast("Signed out"); setView("home"); break;
+    case "new-search": if (!isRec()) { openLogin(); break; } modal(`<button class="x" data-action="close">✕</button><h3>New search</h3><p class="muted" style="margin-bottom:18px">You'll run the blueprint on your client's behalf. It works best live, on a call with them.</p><div class="form"><div class="field"><label>Client / principal</label><input id="ns-client" placeholder="e.g. Randall M."></div><div class="q-nav"><span class="spacer"></span><button class="btn btn-primary btn-sm" data-action="ns-go">Start intake →</button></div></div>`); break;
     case "ns-go": { const v = $("#ns-client").value.trim(); closeModal(); S.searchId = null; S._pendingClient = v; start("recruiter"); S.intake = { principal: v }; break; }
     case "invite": {
+      if (!isRec()) { openLogin(); break; }
       const st = settings();
       modal(`<button class="x" data-action="close">✕</button><h3>Send an intake link</h3><p class="muted" style="margin-bottom:18px">Your client takes the blueprint on their own. At the end, they send the results straight back to you.</p>
       <div class="form"><div class="field"><label>Client name</label><input id="inv-for" placeholder="e.g. Tenzin"></div>
@@ -838,6 +863,14 @@ document.addEventListener("input", (e) => {
   persist(); clearTimeout(S._ot); S._ot = setTimeout(refreshQuiz, 250);
   const nb = $("#next-btn"); if (nb) { const ok = answeredNow(); nb.disabled = !ok; nb.style.opacity = ok ? "" : ".4"; }
 });
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "login-form") return;
+  e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Checking…";
+  const h = await pwHash($("#pw").value);
+  if (h === AUTH.hash) { store.set("auth", { h, exp: Date.now() + 30 * 864e5 }); closeModal(); toast("Signed in"); setView("desk"); }
+  else { $("#login-err").textContent = "That password didn't match. Please try again."; btn.disabled = false; btn.textContent = "Sign in"; $("#pw").select(); }
+});
 document.addEventListener("change", (e) => {
   if (e.target.id === "import") { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t); const cur = searches(); const ids = new Set(cur.map(x => x.id)); saveSearches([...cur, ...(d.searches || []).filter(x => !ids.has(x.id))]); toast("Imported"); render(); } catch { toast("That file didn't parse"); } }); }
 });
@@ -863,6 +896,8 @@ document.addEventListener("keydown", (e) => {
   const last = store.get("last");
   if (last && !S.invite) { S.answers = last.answers || {}; S.other = last.other || {}; S.intake = last.intake || {}; S.mode = last.mode || "self"; S.jdOverride = last.jd || null; }
   setView("home");
+  if (location.hash === "#desk") setView("desk");
+  window.addEventListener("hashchange", () => { if (location.hash === "#desk") setView("desk"); });
   if (last && !S.invite && Object.keys(S.answers).length >= QUESTIONS.length - 1) {
     const cta = document.querySelector(".hero-ctas"); if (cta) cta.insertAdjacentHTML("beforeend", `<button class="btn btn-ghost" data-action="resume">Open my last blueprint</button>`);
   }

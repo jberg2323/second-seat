@@ -257,6 +257,8 @@ h4{font-size:18px;font-weight:700;color:var(--navy);margin-bottom:12px}
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,30px);opacity:0;z-index:70;background:var(--navy);color:#fff;padding:14px 22px;border-radius:14px;font-size:18px;font-weight:700;transition:.3s ease;pointer-events:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:16px 18px;border:2px solid var(--amber);border-radius:14px;background:var(--amber-soft);font-size:18px;color:var(--text);margin-top:18px}
+body:not(.is-rec) .rec-only{display:none!important}
+.foot-link{display:inline-block;margin-left:10px;padding:6px 4px;font-size:16px;font-weight:700;color:var(--green-dark);text-decoration:underline;text-underline-offset:3px}
 footer.foot{margin-top:72px;padding-top:22px;border-top:2px solid var(--line);color:var(--muted);font-size:16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
 
 /* responsive */
