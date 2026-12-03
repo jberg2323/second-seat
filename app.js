@@ -25,6 +25,7 @@ const S = {
   view: "home", mode: "self", qi: 0, answers: {}, intake: {}, tab: "diagnosis", channel: "jd",
   searchId: null, invite: null, jdOverride: null, shared: false, other: {}
 };
+const CHAPTER = { "I · The Principal": "About the person", "II · The Load": "Their workload", "III · The Seat": "The role", "IV · The Terms": "Pay and logistics" };
 const copyKey = () => (S.mode === "recruiter" ? "client" : "self");
 const you = (a, b) => (S.mode === "recruiter" ? b : a);
 
@@ -306,21 +307,21 @@ function render() {
 
 function homeView() {
   const inv = S.invite;
-  const list = ARCH_ORDER.map(k => `<li><span>${ARCHETYPES[k].glyph}</span>${ARCHETYPES[k].name}<em>${k$(ARCHETYPES[k].base)}</em></li>`).join("");
+  const list = ARCH_ORDER.map(k => `<li><span>${ARCHETYPES[k].name}</span><em>${k$(ARCHETYPES[k].base)}</em></li>`).join("");
   return `
   ${inv ? `<div class="banner">✦ <span><b>${esc(inv.by || "Your advisor")}</b> invited you to build your Chief of Staff blueprint${inv.for ? ` for <b>${esc(inv.for)}</b>` : ""}. It takes about four minutes.</span></div>` : ""}
   <section class="hero">
     <div>
       <p class="eyebrow">The Chief of Staff Blueprint</p>
-      <h1 class="display" style="margin-top:18px">Find your <em>second seat.</em></h1>
-      <p class="lede">Seventeen sharp questions that show what kind of right hand you actually need, what the market will make you pay, and where you're about to make an expensive mistake. You walk out with a job description and a launch kit, ready to post.</p>
+      <h1 class="display">Find the right-hand person <em>you actually need.</em></h1>
+      <p class="lede">Answer 17 simple questions. You'll see what kind of Chief of Staff fits you, what they cost in today's market, and what could go wrong. At the end you get a job description and ready-to-send posts.</p>
       <div class="hero-ctas">
         <button class="btn btn-primary" data-action="start" data-mode="self">Build my blueprint <span class="arrow">→</span></button>
         <button class="btn btn-ghost" data-action="new-search">I'm placing a CoS for a client</button>
       </div>
     </div>
     <aside class="hero-card">
-      <p class="eyebrow">Seven seats · median base</p>
+      <p class="eyebrow">The seven kinds of Chief of Staff, with typical salary</p>
       <ul class="arch-list">${list}</ul>
     </aside>
   </section>
@@ -350,22 +351,21 @@ function quizView() {
   const q = QUESTIONS[S.qi], n = QUESTIONS.length;
   const v = S.answers[q.id], sel = [].concat(v || []);
   const letters = "ABCDEFGHIJKL";
-  const opts = q.options.map((o, i) => `<button class="opt ${sel.includes(o.k) ? "sel" : ""}" style="animation-delay:${i * 40}ms" data-action="pick" data-k="${o.k}"><span class="key">${letters[i]}</span><span>${esc(o.label)}</span></button>`).join("");
+  const opts = q.options.map((o, i) => `<button class="opt ${sel.includes(o.k) ? "sel" : ""}" role="checkbox" aria-checked="${sel.includes(o.k)}" data-action="pick" data-k="${o.k}"><span class="check" aria-hidden="true"></span><span class="opt-label">${esc(o.label)}</span></button>`).join("");
   const typed = (S.other || {})[q.id] || "";
   const canNext = sel.length > 0 || typed.trim().length > 0;
   return `<div class="quiz">
     <section>
-      <div class="progress"><i style="width:${(S.qi / n) * 100}%"></i></div>
-      <div class="q-meta"><span class="eyebrow">${q.chapter}</span><span class="q-count">${String(S.qi + 1).padStart(2, "0")} / ${n}</span></div>
+      <div class="q-meta"><span class="q-count">Step ${S.qi + 1} of ${n}</span><span class="q-chapter">${CHAPTER[q.chapter] || q.chapter}</span></div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${S.qi + 1}"><i style="width:${((S.qi + 1) / n) * 100}%"></i></div>
       <h2 class="display q-title">${esc(q.q[copyKey()])}</h2>
-      <p class="q-hint">${q.multi ? `Pick up to ${q.multi}. ` : "Pick all that apply. "}${esc(q.hint || "")}</p>
+      <p class="q-hint"><strong>${q.multi ? `Choose up to ${q.multi}.` : "Choose all that apply."}</strong> ${esc(q.hint || "")}</p>
       <div class="opts ${q.grid ? "grid" : ""}">${opts}</div>
-      <label class="other ${typed.trim() ? "filled" : ""}"><span class="key">✎</span><input id="other-input" type="text" value="${esc(typed)}" placeholder="${q.id === "where" ? "Another city? Type it here" : "Something else? Type it in your own words"}" autocomplete="off" maxlength="240"></label>
+      <label class="other ${typed.trim() ? "filled" : ""}"><span class="other-label">${q.id === "where" ? "Another city" : "Something else"} <span class="muted">(optional)</span></span><input id="other-input" type="text" value="${esc(typed)}" placeholder="${q.id === "where" ? "Type a city" : "Type your own answer here"}" autocomplete="off" maxlength="240"></label>
       <div class="q-nav">
-        <button class="btn btn-ghost btn-sm" data-action="back" ${S.qi === 0 ? "disabled style='opacity:.35'" : ""}>← Back</button>
+        <button class="btn btn-ghost" data-action="back" ${S.qi === 0 ? "disabled style='visibility:hidden'" : ""}>← Back</button>
         <span class="spacer"></span>
-        <span class="kbd">A–${letters[q.options.length - 1]} to pick · Enter to continue</span>
-        <button class="btn btn-primary btn-sm" id="next-btn" data-action="next" ${canNext ? "" : "disabled style='opacity:.4'"}>Continue →</button>
+        <button class="btn btn-primary btn-next" id="next-btn" data-action="next" ${canNext ? "" : "disabled style='opacity:.4'"}>${S.qi === n - 1 ? "Finish" : "Next"} →</button>
       </div>
     </section>
     ${signalPanel()}
@@ -374,12 +374,12 @@ function quizView() {
 function signalPanel() {
   const r = compute(S.answers);
   const any = r.answered > 0;
-  const bars = r.ranked.map((k, i) => `<div class="bar ${i === 0 && any ? "hi" : ""}"><span class="g">${ARCHETYPES[k].glyph}</span><div class="t"><i style="width:${any ? Math.max(4, r.fit[k]) : 4}%"></i><span>${ARCHETYPES[k].short}</span></div><span class="v">${any ? r.s[k] : "–"}</span></div>`).join("");
+  const bars = r.ranked.map((k, i) => `<div class="bar ${i === 0 && any ? "hi" : ""}"><div class="t"><i style="width:${any ? Math.max(4, r.fit[k]) : 4}%"></i><span>${ARCHETYPES[k].short}</span></div><span class="v">${any ? r.s[k] : "–"}</span></div>`).join("");
   return `<aside class="signal" aria-live="polite">
-    <h4>Live signal</h4>
-    <div class="lead">${any ? `Leaning <em style="color:var(--brass-2)">${ARCHETYPES[r.top].short}</em>` : "Listening…"}</div>
+    <h4>Your answers so far point to</h4>
+    <div class="lead">${any ? ARCHETYPES[r.top].name : "Answer the first question to see"}</div>
     <div class="bars">${bars}</div>
-    <div class="foot">${any ? `Est. base so far: <b style="color:var(--bone)">${k$(r.comp.p25)}–${k$(r.comp.p75)}</b><br>It sharpens with every answer.` : "Every answer pulls toward one of seven seats. Watch it move."}</div>
+    <div class="foot">${any ? `Estimated salary so far: <b>${k$(r.comp.p25)}–${k$(r.comp.p75)}</b><br>It sharpens with every answer.` : "Every answer pulls toward one of seven seats. Watch it move."}</div>
   </aside>`;
 }
 
@@ -387,8 +387,8 @@ function intakeView() {
   const I = S.intake, r = compute(S.answers);
   const ph = ARCHETYPES[r.top].titles;
   return `<section style="padding-top:clamp(20px,6vh,60px);max-width:760px">
-    <p class="eyebrow">Last step · optional</p>
-    <h2 class="display q-title" style="margin:16px 0 12px">Make the job description <em>yours.</em></h2>
+    <p class="eyebrow">Last step (optional)</p>
+    <h2 class="display q-title" style="margin:16px 0 12px">Make the job description <em>your own.</em></h2>
     <p class="lede" style="margin-bottom:28px">Anything you add here goes straight into the job description and outreach. Skip it and we'll leave clean placeholders.</p>
     <div class="form" id="intake">
       <div class="row2">
@@ -420,18 +420,18 @@ function radarSVG(r) {
 function resultView() {
   const r = compute(S.answers), A = ARCHETYPES[r.top];
   S._r = r;
-  const tabs = [["diagnosis", "Diagnosis"], ["comp", "Compensation"], ["jd", "Job description"], ["distribute", "Launch kit"], ["interview", "Interview kit"], ["plan", "First 90 days"], ["sourcing", "Sourcing"], ["ai", "AI Studio ✦"]];
+  const tabs = [["diagnosis", "Diagnosis"], ["comp", "Compensation"], ["jd", "Job description"], ["distribute", "Launch kit"], ["interview", "Interview kit"], ["plan", "First 90 days"], ["sourcing", "Sourcing"], ["ai", "AI tools"]];
   const inv = S.invite;
   return `
   ${inv && !S.shared ? `<div class="banner">✦ <span>Send this blueprint to <b>${esc(inv.by || "your advisor")}</b> and they'll start the search.</span><span style="flex:1"></span><button class="btn btn-primary btn-sm" data-action="send-invite-back">Send to ${esc((inv.by || "advisor").split(" ")[0])}</button></div>` : ""}
   <section class="res-hero">
     <div>
       <p class="eyebrow">${S.mode === "recruiter" || S.mode === "searchview" ? `Blueprint for ${esc(S.intake.principal || S.intake.company || "your client")}` : "Your blueprint"} · ${r.confidence}% match</p>
-      <h1 class="display">${A.name.replace("The ", "The <em>").replace(/$/, "</em>")}</h1>
+      <h1 class="display">${A.name.replace("The ", "The <em>").replace(/$/, "</em>")}</h1><p class="res-sub">This is the kind of Chief of Staff your answers point to.</p>
       <p class="lede">${esc(A.tagline)} ${esc(A.desc)}</p>
       <div class="match">
         <span class="chip">Secondary: ${ARCHETYPES[r.second].short}</span>
-        <span class="chip">${MARKET.levelName[r.level]} · L${r.level}</span>
+        <span class="chip">Level: ${MARKET.levelName[r.level]}</span>
         <span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)} base</span>
         <span class="chip">Readiness ${r.readiness.total}/100</span>
       </div>
@@ -442,7 +442,7 @@ function resultView() {
         <button class="btn btn-ghost btn-sm" data-action="retake">Retake</button>
       </div>
     </div>
-    <div class="radar-wrap">${radarSVG(r)}</div>
+    <aside class="fit-card"><h4>How well each kind fits</h4>${r.ranked.slice(0, 4).map((k, i) => `<div class="fit-row ${i === 0 ? "hi" : ""}"><span>${ARCHETYPES[k].name}</span><b>${r.fit[k]}%</b><div class="fit-bar"><i style="width:${Math.max(3, r.fit[k])}%"></i></div></div>`).join("")}<p class="muted" style="margin-top:12px">Your best fit scores 100%. The others are compared to it.</p></aside>
   </section>
   <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-action="tab" data-tab="${k}">${l}</button>`).join("")}</nav>
   <div id="panel" class="panel">${panel(r)}</div>
@@ -466,7 +466,7 @@ function panel(r) {
     <h4 style="margin:34px 0 14px">Reality check · ${r.flags.length} ${r.flags.length === 1 ? "flag" : "flags"}</h4>
     ${r.flags.length ? r.flags.map(f => `<div class="flag ${f.t}"><span class="ic">${f.t === "warn" ? "!" : "i"}</span><div><b>${esc(f.h)}</b><p>${esc(f.p)}</p></div></div>`).join("") : `<div class="flag info"><span class="ic">✓</span><div><b>Clean read.</b><p>The seat, the authority and the budget line up. That's rare. Move fast.</p></div></div>`}
     <h4 style="margin:34px 0 14px">How the seven seats scored</h4>
-    <div class="card"><div class="bars" style="display:grid;gap:10px">${r.ranked.map((k, i) => `<div class="bar ${i === 0 ? "hi" : ""}" style="grid-template-columns:22px 1fr 44px"><span class="g">${ARCHETYPES[k].glyph}</span><div class="t"><i style="width:${Math.max(3, r.fit[k])}%"></i><span>${ARCHETYPES[k].name}</span></div><span class="v">${r.fit[k]}%</span></div>`).join("")}</div></div>`;
+    <div class="card"><div class="bars" style="display:grid;gap:10px">${r.ranked.map((k, i) => `<div class="bar ${i === 0 ? "hi" : ""}" style="grid-template-columns:1fr 56px"><div class="t"><i style="width:${Math.max(3, r.fit[k])}%"></i><span>${ARCHETYPES[k].name}</span></div><span class="v">${r.fit[k]}%</span></div>`).join("")}</div></div>`;
   }
   if (t === "comp") {
     const lo = Math.min(c.p25, r.at.budget || c.p25) * 0.85, hi = Math.max(c.p90, r.at.budget || 0) * 1.05;
@@ -502,7 +502,7 @@ function panel(r) {
           <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://www.indeed.com/jobs?q=%22chief+of+staff%22&l=${ind}">Indeed ↗</a>
           <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://gofractional.com/insights/rates/chief-of-staff">Fractional rates (live) ↗</a>
         </div>
-        <p class="muted" style="font-size:13.5px">Want a live, sourced comp read on this exact seat? Open <b>AI Studio → Live market pulse</b>.</p></div>
+        <p class="muted" style="font-size:13.5px">Want a live, sourced comp read on this exact seat? Open <b>AI tools → Live market pulse</b>.</p></div>
     </div>
     <h4 style="margin:34px 0 12px">How this number was built</h4>
     <div class="card"><dl class="kv">${c.factors.map(f => `<dt>${f[0]} <span class="muted">· ${esc(f[1])}</span></dt><dd>${f[2]}</dd>`).join("")}<div class="sep"></div><dt><b>Midpoint (rounded to $5K)</b></dt><dd><b>${full$(c.p50)}</b></dd></dl>
@@ -594,7 +594,7 @@ Your background in [x] is exactly the shape of it. Open to 20 minutes this week?
   }
   if (t === "ai") {
     const st = settings();
-    return `${st.key ? "" : `<div class="banner">✦ <span>AI Studio uses your own Anthropic API key, stored only in this browser. Add it once in <b>Settings</b>.</span><span style="flex:1"></span><button class="btn btn-primary btn-sm" data-open="settings">Add key</button></div>`}
+    return `${st.key ? "" : `<div class="banner">✦ <span>The AI tools use your own Anthropic API key, stored only in this browser. Add it once in <b>Settings</b>.</span><span style="flex:1"></span><button class="btn btn-primary btn-sm" data-open="settings">Add key</button></div>`}
     <div class="grid2" style="margin-top:18px">
       <div class="card"><h4>Live market pulse · web search</h4><p>Claude searches the web right now for comp on this exact seat in ${esc(c.metro.name)}, then checks it against the model, with sources.</p>
         <button class="btn btn-primary btn-sm" style="margin-top:14px" data-action="ai" data-job="pulse">Run live pulse</button><div class="ai-out" id="ai-pulse"></div></div>
@@ -665,7 +665,7 @@ function deskView() {
   return `<div class="desk-head"><div><p class="eyebrow">Recruiter Desk${st.firm ? " · " + esc(st.firm) : ""}</p><h1 class="display" style="margin-top:14px">Every seat, <em>in flight.</em></h1></div>
     <div class="hero-ctas"><button class="btn btn-primary" data-action="new-search">New search <span class="arrow">→</span></button><button class="btn btn-ghost" data-action="invite">Send intake link</button></div></div>
   <div class="kpis"><div class="kpi"><b>${all.length}</b><span>Active searches</span></div><div class="kpi"><b>${inflight}</b><span>Candidates in flight</span></div><div class="kpi"><b>${placed}</b><span>Placed</span></div><div class="kpi"><b>${k$(proj)}</b><span>Projected fees at ${st.fee}%</span></div></div>
-  ${all.length ? `<div class="searches">${all.map(s => { const r = compute(s.answers, s.other); const cs = s.candidates; const best = cs.length ? Math.max(...cs.map(fitOf)) : null; return `<button class="search-card" data-action="open-search" data-id="${s.id}"><span class="eyebrow">${ARCHETYPES[r.top].glyph} ${ARCHETYPES[r.top].short}</span><h3>${esc(s.client)}</h3><div class="meta"><span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)}</span><span class="chip">${cs.length} candidates</span>${best != null ? `<span class="chip">Top fit ${best}%</span>` : ""}</div><span class="muted" style="font-size:13px">Opened ${new Date(s.created).toLocaleDateString()} · fee ≈ ${k$(r.comp.p50 * (s.fee ?? st.fee) / 100)}</span></button>`; }).join("")}</div>`
+  ${all.length ? `<div class="searches">${all.map(s => { const r = compute(s.answers, s.other); const cs = s.candidates; const best = cs.length ? Math.max(...cs.map(fitOf)) : null; return `<button class="search-card" data-action="open-search" data-id="${s.id}"><span class="eyebrow">${ARCHETYPES[r.top].name}</span><h3>${esc(s.client)}</h3><div class="meta"><span class="chip">${k$(r.comp.p25)}–${k$(r.comp.p75)}</span><span class="chip">${cs.length} candidates</span>${best != null ? `<span class="chip">Top fit ${best}%</span>` : ""}</div><span class="muted" style="font-size:13px">Opened ${new Date(s.created).toLocaleDateString()} · fee ≈ ${k$(r.comp.p50 * (s.fee ?? st.fee) / 100)}</span></button>`; }).join("")}</div>`
     : `<div class="empty"><h3 class="display">No searches yet.</h3><p>Run a blueprint with a client, or send them an intake link and let them do it themselves.</p></div>`}
   <div class="channel-row" style="margin-top:24px"><button class="btn btn-ghost btn-sm" data-action="export">Export desk (.json)</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">Import<input type="file" accept=".json" id="import" hidden></label></div>
   ${footer()}`;
@@ -728,7 +728,7 @@ function pick(k) {
   const i = cur.indexOf(k);
   if (i >= 0) cur.splice(i, 1); else { if (q.multi && cur.length >= q.multi) cur.shift(); cur.push(k); }
   S.answers[q.id] = cur; persist();
-  document.querySelectorAll(".opt").forEach(b => b.classList.toggle("sel", cur.includes(b.dataset.k)));
+  document.querySelectorAll(".opt").forEach(b => { const on = cur.includes(b.dataset.k); b.classList.toggle("sel", on); b.setAttribute("aria-checked", on); });
   refreshQuiz();
 }
 function answeredNow() { const q = QUESTIONS[S.qi]; return [].concat(S.answers[q.id] || []).length > 0 || ((S.other || {})[q.id] || "").trim().length > 0; }
