@@ -457,6 +457,7 @@ function resultView() {
     </div>
     <aside class="fit-card"><h4>How well each kind fits</h4>${r.ranked.slice(0, 4).map((k, i) => `<div class="fit-row ${i === 0 ? "hi" : ""}"><span>${ARCHETYPES[k].name}</span><b>${r.fit[k]}%</b><div class="fit-bar"><i style="width:${Math.max(3, r.fit[k])}%"></i></div></div>`).join("")}<p class="muted" style="margin-top:12px">Your best fit scores 100%. The others are compared to it.</p></aside>
   </section>
+  ${keepCard()}
   <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-action="tab" data-tab="${k}">${l}</button>`).join("")}</nav>
   <div id="panel" class="panel">${panel(r)}</div>
   ${footer()}`;
@@ -734,6 +735,21 @@ function openSettings() {
 }
 function formData(el) { const o = {}; el.querySelectorAll("input[name],textarea[name],select[name]").forEach(i => o[i.name] = i.value); return o; }
 
+/* ---------- keep a copy (text it to yourself) ---------- */
+function smsLink() { return `sms:?&body=${encodeURIComponent("My Chief of Staff blueprint: " + shareURL())}`; }
+function keepCard() {
+  if (S.mode === "recruiter" || S.mode === "searchview") return "";
+  return `<section class="card keep" id="keep">
+    <h4>Keep a copy</h4>
+    <p>Send this blueprint to your phone so you can come back to it any time.</p>
+    <div class="keep-row">
+      <a class="btn btn-primary btn-sm" href="${smsLink()}" data-action="text-copy">Text it to me</a>
+      <button class="btn btn-ghost btn-sm" data-action="share">Copy the link</button>
+    </div>
+    <p class="keep-alt">"Text it to me" opens your messages app with a private link to your blueprint. Send it to yourself.</p>
+  </section>`;
+}
+
 /* ---------- persistence & share ---------- */
 function persist() {
   if (S.mode === "searchview" && S.searchId) { const all = searches(), s = all.find(x => x.id === S.searchId); if (s) { s.jd = S.jdOverride; saveSearches(all); } return; }
@@ -795,6 +811,7 @@ document.addEventListener("click", async (e) => {
     case "copy-el": copy($("#" + b.dataset.el).value); break;
     case "mailto": { const t = $("#ch-text").value; const m = t.match(/^Subject: (.*)\n+/); const subj = m ? m[1] : `${titleFor(r)} blueprint`; const body = m ? t.slice(m[0].length) : t; location.href = `mailto:?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`; break; }
     case "share": copy(shareURL()); break;
+    case "text-copy": e.preventDefault(); location.href = smsLink(); break;
     case "print": window.print(); break;
     case "retake": start(S.mode === "searchview" ? "recruiter" : S.mode, false); break;
     case "save-search": {
