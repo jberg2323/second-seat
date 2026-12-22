@@ -755,7 +755,32 @@ function persist() {
   if (S.mode === "searchview" && S.searchId) { const all = searches(), s = all.find(x => x.id === S.searchId); if (s) { s.jd = S.jdOverride; saveSearches(all); } return; }
   /* Blueprints are not saved on the device, so every visit starts fresh. Share links (#r=...) carry a finished blueprint. */
 }
-function shareURL() { return location.origin + location.pathname + "#r=" + b64e({ a: S.answers, o: S.other, i: S.intake, m: S.mode === "searchview" ? "recruiter" : S.mode, j: S.jdOverride || undefined }); }
+/* Short share links: each answer is stored as its option number, and text fields only when filled in.
+   Old #r= links still open. */
+const SHARE_MODES = { self: "s", recruiter: "r", searchview: "r", invited: "i" };
+const SHARE_FIELDS = { principal: "n", company: "c", title: "t", about: "d", extra: "x", apply: "y" };
+function shareURL() {
+  const a = QUESTIONS.map(q => [].concat(S.answers[q.id] || []).map(k => q.options.findIndex(o => o.k === k)).filter(i => i >= 0).map(i => i.toString(36)).join("")).join(".").replace(/\.+$/, "");
+  const p = new URLSearchParams();
+  p.set("b", (SHARE_MODES[S.mode] || "s") + a);
+  QUESTIONS.forEach((q, i) => { const t = ((S.other || {})[q.id] || "").trim(); if (t) p.set("o" + i.toString(36), t); });
+  Object.entries(SHARE_FIELDS).forEach(([k, c]) => { const v = ((S.intake || {})[k] || "").trim(); if (v) p.set(c, v); });
+  if (S.jdOverride) p.set("j", S.jdOverride);
+  return location.origin + location.pathname + "#" + p.toString();
+}
+function readShare(hash) {
+  const p = new URLSearchParams(hash.replace(/^#/, "")), b = p.get("b");
+  if (!b) return null;
+  const modes = { s: "self", r: "recruiter", i: "invited" }, parts = b.slice(1).split(".");
+  const answers = {}, other = {}, intake = {};
+  QUESTIONS.forEach((q, i) => {
+    const keys = [...(parts[i] || "")].map(ch => (q.options[parseInt(ch, 36)] || {}).k).filter(Boolean);
+    if (keys.length) answers[q.id] = keys;
+    const t = p.get("o" + i.toString(36)); if (t) other[q.id] = t;
+  });
+  Object.entries(SHARE_FIELDS).forEach(([k, c]) => { const v = p.get(c); if (v) intake[k] = v; });
+  return { a: answers, o: other, i: intake, m: modes[b[0]] || "self", j: p.get("j") || null };
+}
 
 /* ---------- flow actions ---------- */
 function start(mode, keep) { S.mode = mode; S.qi = 0; if (!keep) { S.answers = {}; S.other = {}; S.intake = {}; S.jdOverride = null; } S.tab = "diagnosis"; S.shared = false; setView("quiz"); }
@@ -906,6 +931,8 @@ document.addEventListener("keydown", (e) => {
 (function boot() {
   const p = new URLSearchParams(location.search);
   if (p.get("invite")) S.invite = { by: p.get("by") || "", reply: p.get("reply") || "", for: p.get("for") || "" };
+  const short = readShare(location.hash);
+  if (short) { const d = short; S.answers = d.a; S.other = d.o; S.intake = d.i; S.mode = d.m; S.jdOverride = d.j; S.shared = true; S.tab = "diagnosis"; setView("result"); return; }
   const h = location.hash.match(/#r=([\w-]+)/);
   if (h) {
     try { const d = b64d(h[1]); S.answers = d.a || {}; S.other = d.o || {}; S.intake = d.i || {}; S.mode = d.m || "self"; S.jdOverride = d.j || null; S.shared = true; S.tab = "diagnosis"; setView("result"); return; } catch {}
