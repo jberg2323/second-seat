@@ -294,3 +294,12 @@ footer.foot{margin-top:72px;padding-top:22px;border-top:2px solid var(--line);co
   html,body{background:#fff}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* keep a copy */
+.keep{margin:8px 0 28px;border-left:5px solid var(--green, #0d6b57)}
+.keep h4{margin:0 0 6px}
+.keep p{margin:0 0 14px}
+.keep-row{display:flex;gap:12px;flex-wrap:wrap}
+.keep-row .btn{min-height:56px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;flex:1 1 200px}
+.keep-alt{font-size:16px;color:#556;margin:14px 0 0!important}
+@media print{.keep{display:none}}
